@@ -341,6 +341,9 @@ impl RendezvousMediator {
             std::thread::spawn(move || {
                 allow_err!(super::lan::start_listening());
             });
+            std::thread::spawn(move || {
+                allow_err!(super::lan_mdns::start_advertising());
+            });
         }
         scrap::codec::test_av1();
         *LAST_NOT_DEPLOYED_REGISTER.lock().await = None;
@@ -1398,7 +1401,7 @@ impl RendezvousMediator {
     }
 }
 
-fn get_direct_port() -> i32 {
+pub(crate) fn get_direct_port() -> i32 {
     let mut port = Config::get_option("direct-access-port")
         .parse::<i32>()
         .unwrap_or(0);

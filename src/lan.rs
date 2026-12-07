@@ -75,8 +75,21 @@ pub(super) fn start_listening() -> ResultType<()> {
 
 #[tokio::main(flavor = "current_thread")]
 pub async fn discover() -> ResultType<()> {
-    let sockets = send_query()?;
-    let rx = spawn_wait_responses(sockets);
+    let (tx, rx) = unbounded_channel::<config::DiscoveryPeer>();
+    // Broadcast and mDNS run side by side; a failure of one must not stop the other.
+    match send_query() {
+        Ok(sockets) => spawn_wait_responses(sockets, &tx),
+        Err(err) => log::warn!("LAN broadcast discovery unavailable: {err}"),
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            allow_err!(crate::lan_mdns::browse(tx));
+        });
+    }
+    // The receiver ends once every discovery thread has dropped its sender.
+    drop(tx);
     handle_received_peers(rx).await?;
 
     log::info!("discover ping done");
@@ -295,8 +308,7 @@ fn wait_response(
     Ok(())
 }
 
-fn spawn_wait_responses(sockets: Vec<UdpSocket>) -> UnboundedReceiver<config::DiscoveryPeer> {
-    let (tx, rx) = unbounded_channel::<_>();
+fn spawn_wait_responses(sockets: Vec<UdpSocket>, tx: &UnboundedSender<config::DiscoveryPeer>) {
     for socket in sockets {
         let tx_clone = tx.clone();
         std::thread::spawn(move || {
@@ -307,7 +319,6 @@ fn spawn_wait_responses(sockets: Vec<UdpSocket>) -> UnboundedReceiver<config::Di
             ));
         });
     }
-    rx
 }
 
 async fn handle_received_peers(mut rx: UnboundedReceiver<config::DiscoveryPeer>) -> ResultType<()> {
